@@ -20,7 +20,7 @@ TRANS_SPECS = [(0, 10), (10, 11), (11, 15), (15, 45), (132, 142), (142, 152)]
 TRANS_NAMES = ["respondent_id", "agency_code", "activity_year", "respondent_name", "id_rssd", "assets"]
 
 D11_SPECS = [(0, 5), (5, 15), (15, 16), (16, 20), (22, 24), (24, 27), (27, 32), (32, 36), (36, 37), (37, 38),
-             (38, 39), (39, 42), (42, 44), (45, 55), (55, 65), (65, 75), (75, 85), (85, 95), (95, 105),
+             (38, 39), (39, 42), (42, 45), (45, 55), (55, 65), (65, 75), (75, 85), (85, 95), (95, 105),
              (105, 115), (115, 125), (125, 135), (135, 145)]
 D11_NAMES = ["table_id", "respondent_id", "agency_code", "activity_year", "state", "county", "msa_md",
              "aa_number", "partial_county", "split_county", "pop_class", "income_group", "report_level",
