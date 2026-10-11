@@ -1,0 +1,98 @@
+-- --------------------------------------
+-- File: schema.sql
+-- Author: Alex McKenzie
+-- Purpose: Build the cra_lending star schema (dimension tables, fact table, analysis parameters)
+-- Created: October 11, 2026
+-- --------------------------------------
+
+DROP TABLE IF EXISTS fact_bank_county_lending_year CASCADE;
+DROP TABLE IF EXISTS analysis_parameters CASCADE;
+DROP TABLE IF EXISTS dim_exam_tier CASCADE;
+DROP TABLE IF EXISTS dim_year CASCADE;
+DROP TABLE IF EXISTS dim_county CASCADE;
+DROP TABLE IF EXISTS dim_bank CASCADE;
+
+-- One row = one FDIC-insured bank (who?)
+CREATE TABLE dim_bank (
+    bank_id                   SERIAL PRIMARY KEY,
+    fdic_cert                 INTEGER NOT NULL UNIQUE,
+    rssd_id                   INTEGER,
+    bank_name                 TEXT NOT NULL,
+    charter_class             TEXT,
+    primary_regulator         TEXT,
+    date_established          DATE,
+    hq_state                  TEXT,
+    hq_county_fips            TEXT,
+    is_certified_cdfi         BOOLEAN,
+    holding_co_certified_cdfi BOOLEAN
+);
+
+-- One row = one county or county-equivalent (where?)
+CREATE TABLE dim_county (
+    county_id        SERIAL PRIMARY KEY,
+    county_fips      TEXT NOT NULL UNIQUE,
+    county_name      TEXT NOT NULL,
+    is_metro         BOOLEAN,
+    median_hh_income NUMERIC,
+    poverty_rate     NUMERIC,
+    population       INTEGER,
+    housing_units    INTEGER,
+    cdfi_count       INTEGER
+);
+
+-- One row = one CRA reporting year (when?)
+CREATE TABLE dim_year (
+    year_id                  SERIAL PRIMARY KEY,
+    activity_year            INTEGER NOT NULL UNIQUE,
+    large_bank_threshold     NUMERIC,
+    intermediate_threshold   NUMERIC,
+    tract_income_acs_vintage TEXT
+);
+
+-- One row = one CRA examination tier: small, intermediate small, or large (graded on what?)
+CREATE TABLE dim_exam_tier (
+    exam_tier_id      SERIAL PRIMARY KEY,
+    tier_label        TEXT NOT NULL UNIQUE,
+    performance_tests TEXT,
+    framework_version TEXT
+);
+
+-- One row = one bank's small business lending in one county inside its CRA assessment area in one year
+CREATE TABLE fact_bank_county_lending_year (
+    fact_id                   SERIAL PRIMARY KEY,
+    bank_id                   INTEGER NOT NULL REFERENCES dim_bank (bank_id),
+    county_id                 INTEGER NOT NULL REFERENCES dim_county (county_id),
+    year_id                   INTEGER NOT NULL REFERENCES dim_year (year_id),
+    exam_tier_id              INTEGER REFERENCES dim_exam_tier (exam_tier_id),
+    sb_loan_count             INTEGER,
+    sb_loan_amt               NUMERIC,
+    lmi_loan_count            INTEGER,
+    lmi_loan_amt              NUMERIC,
+    lmi_lending_share         NUMERIC,
+    total_assets              NUMERIC,
+    net_loans_leases          NUMERIC,
+    total_deposits            NUMERIC,
+    total_equity              NUMERIC,
+    roa                       NUMERIC,
+    total_branches            INTEGER,
+    branches_in_county        INTEGER,
+    deposits_in_county        NUMERIC,
+    county_deposit_share      NUMERIC,
+    other_reporters_in_county INTEGER,
+    aa_number                 TEXT,
+    partial_county            BOOLEAN,
+    split_county              BOOLEAN,
+    pop_class                 TEXT,
+    meets_inclusion           BOOLEAN
+);
+
+-- One row = one analytic choice (for example, an inclusion floor); documentation only, not joined to the star
+CREATE TABLE analysis_parameters (
+    parameter_id   SERIAL PRIMARY KEY,
+    parameter_name TEXT NOT NULL,
+    value          NUMERIC,
+    units          TEXT,
+    applies_to     TEXT,
+    derivation     TEXT,
+    date_set       DATE
+);
