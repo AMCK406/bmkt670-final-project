@@ -36,8 +36,6 @@ AMOUNT_COLS = ["amt_lt_100k", "amt_100k_250k", "amt_250k_1m"]
 LMI_CODES = ["101", "102", "001", "002", "003", "004", "005", "006", "007", "008"]
 BANK_COUNTY_YEAR = ["activity_year", "respondent_id", "agency_code", "state", "county"]
 
-SPLITS = {2022: "train", 2023: "validate", 2024: "test"}
-
 DIM_YEAR = pd.DataFrame({
     "year_id": [1, 2, 3],
     "activity_year": [2022, 2023, 2024],
@@ -86,21 +84,19 @@ print(f"Kept {len(income)} income rows inside a numbered assessment area, "
 income[COUNT_COLS + AMOUNT_COLS] = income[COUNT_COLS + AMOUNT_COLS].astype(int)
 income["sb_loan_count"] = income[COUNT_COLS].sum(axis=1)
 income["sb_loan_amt"] = income[AMOUNT_COLS].sum(axis=1)
-is_lmi = income["income_group"].isin(LMI_CODES)
-income["lmi_loan_count"] = income["sb_loan_count"].where(is_lmi, 0)
-income["lmi_loan_amt"] = income["sb_loan_amt"].where(is_lmi, 0)
+income["is_lmi"] = income["income_group"].isin(LMI_CODES)
+income["lmi_loan_count"] = income["sb_loan_count"] * income["is_lmi"]
+income["lmi_loan_amt"] = income["sb_loan_amt"] * income["is_lmi"]
 
 # Reshape: several income rows per bank-county-year become one row
-fact = income.groupby(BANK_COUNTY_YEAR).agg(
-    sb_loan_count=("sb_loan_count", "sum"),
-    sb_loan_amt=("sb_loan_amt", "sum"),
-    lmi_loan_count=("lmi_loan_count", "sum"),
-    lmi_loan_amt=("lmi_loan_amt", "sum"),
-    aa_number=("aa_number", lambda s: ",".join(sorted(s.unique()))),
-    partial_county=("partial_county", "first"),
-    split_county=("split_county", "first"),
-    pop_class=("pop_class", "first"),
-).reset_index()
+fact = income.groupby(BANK_COUNTY_YEAR)[["sb_loan_count", "sb_loan_amt", "lmi_loan_count", "lmi_loan_amt"]].sum()
+fact = fact.reset_index()
+row_labels = income[BANK_COUNTY_YEAR + ["partial_county", "split_county", "pop_class"]]
+row_labels = row_labels.drop_duplicates(BANK_COUNTY_YEAR)
+fact = fact.merge(row_labels, on=BANK_COUNTY_YEAR, how="left")
+aa = income.groupby(BANK_COUNTY_YEAR)["aa_number"].unique().reset_index()
+aa["aa_number"] = aa["aa_number"].apply(lambda x: ",".join(x))
+fact = fact.merge(aa, on=BANK_COUNTY_YEAR, how="left")
 print(f"Collapsed income rows to {len(fact)} bank-county-year rows")
 
 fact = fact.merge(reporters, on=["activity_year", "state", "county"], how="left")
@@ -126,57 +122,56 @@ fin["year_end"] = fin["REPDTE"].str[:4].astype(int)
 for col in ["ASSET", "LNLSNET", "DEP", "EQ", "ROA"]:
     fin[col] = pd.to_numeric(fin[col])
 
-# When one RSSD has several certificates, keep the one that filed a Call Report at the prior year-end, then the active one
-candidates = fact[["activity_year", "rssd_id"]].drop_duplicates().merge(
-    inst[["rssd_id", "CERT", "ACTIVE"]], on="rssd_id", how="left")
-candidates["prior_year_end"] = candidates["activity_year"] - 1
-filed = fin[["CERT", "year_end"]].rename(columns={"year_end": "prior_year_end"})
-filed["filed_prior_year"] = True
-candidates = candidates.merge(filed, on=["CERT", "prior_year_end"], how="left")
-candidates["filed_prior_year"] = candidates["filed_prior_year"].fillna(False)
-candidates = candidates.sort_values(["filed_prior_year", "ACTIVE"], ascending=False)
-bridge = candidates.drop_duplicates(["activity_year", "rssd_id"])[["activity_year", "rssd_id", "CERT"]]
-fact = fact.merge(bridge, on=["activity_year", "rssd_id"], how="left")
-print(f"Matched {fact['CERT'].notna().sum()} of {len(fact)} rows to an FDIC certificate")
-
 # Align timestamps: bank financials as of Dec 31 of the year before the activity year
-prior = fin[["CERT", "year_end", "ASSET", "LNLSNET", "DEP", "EQ", "ROA"]].copy()
-prior["activity_year"] = prior["year_end"] + 1
+prior = fin[["CERT", "REPDTE", "ASSET", "LNLSNET", "DEP", "EQ", "ROA"]].copy()
+prior["activity_year"] = fin["year_end"] + 1
+prior["financials_as_of"] = pd.to_datetime(prior["REPDTE"], format="%Y%m%d")
 prior = prior.rename(columns={"ASSET": "total_assets", "LNLSNET": "net_loans_leases", "DEP": "total_deposits",
                               "EQ": "total_equity", "ROA": "roa"})
-fact = fact.merge(prior.drop(columns="year_end"), on=["CERT", "activity_year"], how="left")
-fact["financials_as_of"] = pd.to_datetime((fact["activity_year"] - 1).astype(str) + "-12-31")
-fact.loc[fact["total_assets"].isna(), "financials_as_of"] = pd.NaT
+
+# When one RSSD has several certificates, keep the one that filed a Call Report at the prior year-end, active first
+bridge = inst[["rssd_id", "CERT", "ACTIVE"]].merge(prior[["CERT", "activity_year"]], on="CERT")
+bridge = bridge.sort_values("ACTIVE", ascending=False)
+bridge = bridge.drop_duplicates(["rssd_id", "activity_year"])
+fact = fact.merge(bridge[["rssd_id", "activity_year", "CERT"]], on=["rssd_id", "activity_year"], how="left")
+print(f"Matched {fact['CERT'].notna().sum()} of {len(fact)} rows to an FDIC certificate")
+
+fact = fact.merge(prior.drop(columns="REPDTE"), on=["CERT", "activity_year"], how="left")
 
 # Exam tier from assets at Dec 31 of the two prior years
-assets = fin[["CERT", "year_end", "ASSET"]]
-two_back = assets.rename(columns={"ASSET": "assets_two_back"}).assign(activity_year=assets["year_end"] + 2)
-fact = fact.merge(two_back.drop(columns="year_end"), on=["CERT", "activity_year"], how="left")
+two_back = fin[["CERT", "ASSET"]].copy()
+two_back["activity_year"] = fin["year_end"] + 2
+two_back = two_back.rename(columns={"ASSET": "assets_two_back"})
+fact = fact.merge(two_back, on=["CERT", "activity_year"], how="left")
 fact = fact.merge(DIM_YEAR[["activity_year", "large_bank_threshold", "intermediate_threshold"]],
                   on="activity_year", how="left")
-lower_assets = fact[["total_assets", "assets_two_back"]].min(axis=1)
+intermediate = ((fact["total_assets"] >= fact["intermediate_threshold"])
+                & (fact["assets_two_back"] >= fact["intermediate_threshold"]))
+large = (fact["total_assets"] >= fact["large_bank_threshold"]) & (fact["assets_two_back"] >= fact["large_bank_threshold"])
 fact["exam_tier_id"] = 1
-fact.loc[lower_assets >= fact["intermediate_threshold"], "exam_tier_id"] = 2
-fact.loc[lower_assets >= fact["large_bank_threshold"], "exam_tier_id"] = 3
-fact.loc[fact["total_assets"].isna() | fact["assets_two_back"].isna(), "exam_tier_id"] = pd.NA
+fact.loc[intermediate, "exam_tier_id"] = 2
+fact.loc[large, "exam_tier_id"] = 3
 
 # Branch and deposit presence from the Summary of Deposits (June 30 survey of the activity year)
 sod = pd.read_csv(RAW + "fdic_sod_raw.csv", dtype=str)
 sod["activity_year"] = sod["YEAR"].astype(int)
 sod["county_fips"] = sod["STCNTYBR"].str.zfill(5)
 sod["DEPSUMBR"] = pd.to_numeric(sod["DEPSUMBR"])
-bank_sod = sod.groupby(["CERT", "activity_year"]).agg(
-    total_branches=("UNINUMBR", "count"), bank_sod_deposits=("DEPSUMBR", "sum")).reset_index()
-county_sod = sod.groupby(["CERT", "activity_year", "county_fips"]).agg(
-    branches_in_county=("UNINUMBR", "count"), deposits_in_county=("DEPSUMBR", "sum")).reset_index()
-fact = fact.merge(bank_sod, on=["CERT", "activity_year"], how="left")
-fact = fact.merge(county_sod, on=["CERT", "activity_year", "county_fips"], how="left")
+bank_branches = sod.groupby(["CERT", "activity_year"]).size().reset_index(name="total_branches")
+bank_deposits = sod.groupby(["CERT", "activity_year"])["DEPSUMBR"].sum().reset_index(name="bank_sod_deposits")
+county_branches = sod.groupby(["CERT", "activity_year", "county_fips"]).size().reset_index(name="branches_in_county")
+county_deposits = sod.groupby(["CERT", "activity_year", "county_fips"])["DEPSUMBR"].sum().reset_index(
+    name="deposits_in_county")
+fact = fact.merge(bank_branches, on=["CERT", "activity_year"], how="left")
+fact = fact.merge(bank_deposits, on=["CERT", "activity_year"], how="left")
+fact = fact.merge(county_branches, on=["CERT", "activity_year", "county_fips"], how="left")
+fact = fact.merge(county_deposits, on=["CERT", "activity_year", "county_fips"], how="left")
 
 has_sod = fact["total_branches"].notna()
 fact.loc[has_sod, "branches_in_county"] = fact.loc[has_sod, "branches_in_county"].fillna(0)
 fact.loc[has_sod, "deposits_in_county"] = fact.loc[has_sod, "deposits_in_county"].fillna(0)
 ct_mismatch = (fact["state"] == "09") & (fact["activity_year"] >= 2023)
-fact.loc[ct_mismatch, ["branches_in_county", "deposits_in_county"]] = pd.NA
+fact.loc[ct_mismatch, ["branches_in_county", "deposits_in_county"]] = None
 print(f"Set branch fields to NULL on {ct_mismatch.sum()} Connecticut rows (SOD uses planning regions from 2023)")
 fact["county_deposit_share"] = fact["deposits_in_county"] / fact["bank_sod_deposits"]
 
@@ -190,7 +185,7 @@ dim_county = pd.DataFrame({
     "population": pd.to_numeric(acs["B01003_001E"]),
     "housing_units": pd.to_numeric(acs["B25001_001E"]),
 })
-dim_county.loc[dim_county["median_hh_income"] < 0, "median_hh_income"] = pd.NA
+dim_county.loc[dim_county["median_hh_income"] < 0, "median_hh_income"] = None
 dim_county = dim_county.merge(metro[["county_fips", "is_metro"]], on="county_fips", how="left")
 
 # CDFI count per county: each ZIP goes to the county holding the largest share of its land area
@@ -207,7 +202,7 @@ print(f"Placed {cdfi['county_fips'].notna().sum()} of {len(cdfi)} CDFIs in a cou
 cdfi_counts = cdfi.groupby("county_fips").size().reset_index(name="cdfi_count")
 dim_county = dim_county.merge(cdfi_counts, on="county_fips", how="left")
 dim_county["cdfi_count"] = dim_county["cdfi_count"].fillna(0).astype(int)
-dim_county.insert(0, "county_id", range(1, len(dim_county) + 1))
+dim_county["county_id"] = range(1, len(dim_county) + 1)
 
 # Drop rows whose county has no ACS record (Connecticut planning regions in 2024 and the island territories)
 before = len(fact)
@@ -230,13 +225,13 @@ dim_bank = pd.DataFrame({
     "is_certified_cdfi": dim_bank["FED_RSSD"].isin(cdfi_banks),
     "holding_co_certified_cdfi": dim_bank["RSSDHCR"].isin(cdfi_holding),
 })
-dim_bank.insert(0, "bank_id", range(1, len(dim_bank) + 1))
+dim_bank["bank_id"] = range(1, len(dim_bank) + 1)
 
 # Inclusion rule: excluded only when below both the count floor and the dollar floor
 params = pd.read_csv("data/manual/analysis_parameters.csv")
 count_floor = params.loc[params["parameter_name"] == "inclusion_count_floor", "value"].iloc[0]
 dollar_floor = params.loc[params["parameter_name"] == "inclusion_dollar_floor", "value"].iloc[0]
-params.insert(0, "parameter_id", range(1, len(params) + 1))
+params["parameter_id"] = range(1, len(params) + 1)
 fact["meets_inclusion"] = ~((fact["sb_loan_count"] < count_floor) & (fact["sb_loan_amt"] < dollar_floor))
 
 # Swap natural keys for the dimension IDs
@@ -247,7 +242,7 @@ before = len(fact)
 fact = fact[fact["bank_id"].notna()].copy()
 print(f"Kept {len(fact)} rows with an FDIC bank, dropped {before - len(fact)} rows with no FDIC match")
 fact = fact.sort_values(["activity_year", "bank_id", "county_id"])
-fact.insert(0, "fact_id", range(1, len(fact) + 1))
+fact["fact_id"] = range(1, len(fact) + 1)
 
 FACT_COLS = ["fact_id", "bank_id", "county_id", "year_id", "exam_tier_id", "sb_loan_count", "sb_loan_amt",
              "lmi_loan_count", "lmi_loan_amt", "lmi_lending_share", "total_assets", "net_loans_leases",
@@ -255,7 +250,9 @@ FACT_COLS = ["fact_id", "bank_id", "county_id", "year_id", "exam_tier_id", "sb_l
              "deposits_in_county", "county_deposit_share", "other_reporters_in_county", "aa_number",
              "partial_county", "split_county", "pop_class", "meets_inclusion"]
 fact_table = fact[FACT_COLS].copy()
-for col in ["bank_id", "county_id", "year_id", "exam_tier_id", "total_branches", "branches_in_county"]:
+for col in ["bank_id", "county_id", "year_id"]:
+    fact_table[col] = fact_table[col].astype(int)
+for col in ["total_branches", "branches_in_county"]:
     fact_table[col] = fact_table[col].astype("Int64")
 
 # ML feature table: modeling rows only, with derived and encoded features
@@ -284,7 +281,9 @@ ml["regulator_occ"] = (ml["primary_regulator"] == "OCC").astype(int)
 ml["regulator_fed"] = (ml["primary_regulator"] == "FED").astype(int)
 ml["is_metro"] = ml["is_metro"].astype(int)
 ml["partial_county"] = ml["partial_county"].astype(int)
-ml["split"] = ml["activity_year"].map(SPLITS)
+ml["split"] = "train"
+ml.loc[ml["activity_year"] == 2023, "split"] = "validate"
+ml.loc[ml["activity_year"] == 2024, "split"] = "test"
 
 ML_COLS = ["fact_id", "bank_id", "county_id", "year_id", "activity_year", "split", "lmi_lending_share",
            "total_assets", "net_loans_leases", "total_deposits", "total_equity", "roa", "total_branches",
@@ -294,7 +293,7 @@ ML_COLS = ["fact_id", "bank_id", "county_id", "year_id", "activity_year", "split
            "charter_n", "charter_sm", "charter_savings", "regulator_occ", "regulator_fed"]
 ml_table = ml[ML_COLS].copy()
 for col in ["bank_id", "county_id", "year_id", "total_branches", "branches_in_county"]:
-    ml_table[col] = ml_table[col].astype("Int64")
+    ml_table[col] = ml_table[col].astype(int)
 
 dim_bank.to_csv(CLEAN + "dim_bank.csv", index=False)
 dim_county.to_csv(CLEAN + "dim_county.csv", index=False)
