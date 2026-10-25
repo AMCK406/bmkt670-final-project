@@ -15,7 +15,7 @@ DROP TABLE IF EXISTS dim_bank CASCADE;
 
 -- One row = one FDIC-insured bank (who?)
 CREATE TABLE dim_bank (
-    bank_id                   SERIAL PRIMARY KEY,
+    bank_id                   INTEGER PRIMARY KEY,
     fdic_cert                 INTEGER NOT NULL UNIQUE,
     rssd_id                   INTEGER,
     bank_name                 TEXT NOT NULL,
@@ -30,7 +30,7 @@ CREATE TABLE dim_bank (
 
 -- One row = one county or county-equivalent (where?)
 CREATE TABLE dim_county (
-    county_id        SERIAL PRIMARY KEY,
+    county_id        INTEGER PRIMARY KEY,
     county_fips      TEXT NOT NULL UNIQUE,
     county_name      TEXT NOT NULL,
     is_metro         BOOLEAN,
@@ -43,7 +43,7 @@ CREATE TABLE dim_county (
 
 -- One row = one CRA reporting year (when?)
 CREATE TABLE dim_year (
-    year_id                  SERIAL PRIMARY KEY,
+    year_id                  INTEGER PRIMARY KEY,
     activity_year            INTEGER NOT NULL UNIQUE,
     large_bank_threshold     NUMERIC,
     intermediate_threshold   NUMERIC,
@@ -52,7 +52,7 @@ CREATE TABLE dim_year (
 
 -- One row = one CRA examination tier: small, intermediate small, or large (graded on what?)
 CREATE TABLE dim_exam_tier (
-    exam_tier_id      SERIAL PRIMARY KEY,
+    exam_tier_id      INTEGER PRIMARY KEY,
     tier_label        TEXT NOT NULL UNIQUE,
     performance_tests TEXT,
     framework_version TEXT
@@ -60,7 +60,7 @@ CREATE TABLE dim_exam_tier (
 
 -- One row = one bank's small business lending in one county inside its CRA assessment area in one year
 CREATE TABLE fact_bank_county_lending_year (
-    fact_id                   SERIAL PRIMARY KEY,
+    fact_id                   INTEGER PRIMARY KEY,
     bank_id                   INTEGER NOT NULL REFERENCES dim_bank (bank_id),
     county_id                 INTEGER NOT NULL REFERENCES dim_county (county_id),
     year_id                   INTEGER NOT NULL REFERENCES dim_year (year_id),
@@ -90,7 +90,7 @@ CREATE TABLE fact_bank_county_lending_year (
 
 -- One row = one analytic choice (for example, an inclusion floor); documentation only, not joined to the star
 CREATE TABLE analysis_parameters (
-    parameter_id   SERIAL PRIMARY KEY,
+    parameter_id   INTEGER PRIMARY KEY,
     parameter_name TEXT NOT NULL,
     value          NUMERIC,
     units          TEXT,
@@ -98,6 +98,7 @@ CREATE TABLE analysis_parameters (
     derivation     TEXT,
     date_set       DATE
 );
+
 -- One row = one bank-county-year that meets the inclusion rule: the target, every feature, and its time split
 CREATE TABLE ml_features_lmi_lending (
     fact_id               INTEGER PRIMARY KEY REFERENCES fact_bank_county_lending_year (fact_id),
