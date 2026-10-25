@@ -1,10 +1,11 @@
 -- --------------------------------------
 -- File: schema.sql
 -- Author: Alex McKenzie
--- Purpose: Build the cra_lending star schema (dimension tables, fact table, analysis parameters)
+-- Purpose: Build the cra_lending star schema (dimension tables, fact table, analysis parameters, ML feature table)
 -- Created: October 11, 2026
 -- --------------------------------------
 
+DROP TABLE IF EXISTS ml_features_lmi_lending CASCADE;
 DROP TABLE IF EXISTS fact_bank_county_lending_year CASCADE;
 DROP TABLE IF EXISTS analysis_parameters CASCADE;
 DROP TABLE IF EXISTS dim_exam_tier CASCADE;
@@ -74,6 +75,7 @@ CREATE TABLE fact_bank_county_lending_year (
     total_deposits            NUMERIC,
     total_equity              NUMERIC,
     roa                       NUMERIC,
+    financials_as_of          DATE,
     total_branches            INTEGER,
     branches_in_county        INTEGER,
     deposits_in_county        NUMERIC,
@@ -95,4 +97,41 @@ CREATE TABLE analysis_parameters (
     applies_to     TEXT,
     derivation     TEXT,
     date_set       DATE
+);
+-- One row = one bank-county-year that meets the inclusion rule: the target, every feature, and its time split
+CREATE TABLE ml_features_lmi_lending (
+    fact_id               INTEGER PRIMARY KEY REFERENCES fact_bank_county_lending_year (fact_id),
+    bank_id               INTEGER NOT NULL REFERENCES dim_bank (bank_id),
+    county_id             INTEGER NOT NULL REFERENCES dim_county (county_id),
+    year_id               INTEGER NOT NULL REFERENCES dim_year (year_id),
+    activity_year         INTEGER NOT NULL,
+    split                 TEXT NOT NULL,
+    lmi_lending_share     NUMERIC NOT NULL,
+    total_assets          NUMERIC,
+    net_loans_leases      NUMERIC,
+    total_deposits        NUMERIC,
+    total_equity          NUMERIC,
+    roa                   NUMERIC,
+    total_branches        INTEGER,
+    branches_in_county    INTEGER,
+    deposits_in_county    NUMERIC,
+    county_deposit_share  NUMERIC,
+    partial_county        INTEGER,
+    is_metro              INTEGER,
+    median_hh_income      NUMERIC,
+    poverty_rate          NUMERIC,
+    population            INTEGER,
+    housing_units         INTEGER,
+    bank_age_years        INTEGER,
+    is_hq_county          INTEGER,
+    loan_to_deposit_ratio NUMERIC,
+    equity_to_assets      NUMERIC,
+    tier_intermediate     INTEGER,
+    tier_large            INTEGER,
+    pop_class_large       INTEGER,
+    charter_n             INTEGER,
+    charter_sm            INTEGER,
+    charter_savings       INTEGER,
+    regulator_occ         INTEGER,
+    regulator_fed         INTEGER
 );
