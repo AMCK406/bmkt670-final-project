@@ -10,7 +10,7 @@ In the counties where a CDFI coalition works, which banks that carry a community
 One row in my ML feature table = one bank × county × reporting year, restricted to counties inside the bank's CRA assessment area.
 
 ## Data Sources
-Reporting years 2022 to 2024.
+Reporting years 2022 to 2024, split by time: train on 2022, validate on 2023, test on 2024.
 
 | Source | What it provides | Access |
 |---|---|---|
@@ -35,23 +35,29 @@ Reporting years 2022 to 2024.
 - Each disclosure zip holds one `.dat` file per table; this project uses `craYYYY_Discl_D11.dat` (Table D1-1, small business loans by county, originations).
 - Check: `python etl/check_ffiec_files.py` prints 713, 721 and 731 transmittal rows and 985,636, 912,820 and 931,010 Table D1-1 rows for 2022 to 2024.
 
+**Hand-entered parameters.** `data/manual/analysis_parameters.csv` holds the two inclusion floors, with how each was derived. `transform.py` reads the floors from this file, so the values are not hard-coded in the script.
+
 ## Method Notes
 - **How the target is built.** Inside-area dollars come from D1-1 income rows that carry a numbered assessment area. Small counties (under 500,000 people) report LMI as income codes 101 + 102; large counties report 10-point income brackets, where LMI is codes 001 to 008. The Week 5 proposal planned to use the Report Level 50 total instead; checking the 2024 file showed that row exists only where a bank lent both inside and outside its area in the same county (144 bank-counties), so it cannot serve as the general source. Details are in `docs/field_sources.md`.
-- **Inclusion rule.** A bank-county-year row is excluded from modeling only if it has fewer than 20 loans and its dollars fall below a floor calibrated next week; excluded rows are flagged, not deleted.
+- **Inclusion rule.** A bank-county-year row is excluded from modeling only if it has fewer than 20 loans and less than $1,814 thousand in loan dollars (20 loans × the median dollars per loan among rows with 20 or more loans). Excluded rows are flagged with `meets_inclusion`, not deleted.
+- **Only information available before the reporting year is used as a feature.** Bank financials are taken at Dec 31 of the prior year. Same-year competitor counts and the 2026 CDFI list stay in the database for the dashboard but are not model features.
+- **Dropped rows.** 166 rows have no ACS county (Connecticut's 2024 planning regions and three island territories) and are dropped. Every missing-value decision is listed in `docs/missing_data.md`.
 - **Known limitations.** The CDFI list is a 2026 snapshot applied to all years; ACS values are 2016-2020 estimates in 2020 dollars; CRA data covers banks that report CRA lending, mostly large institutions.
 
 ## How to Run
+Run every command from the repository's top folder (`bmkt670-final-project`). The scripts use paths relative to that folder.
+
 1. Create and activate a virtual environment: `python3.11 -m venv .venv`, then `source .venv/bin/activate`
 2. Install packages: `pip install -r requirements.txt`
 3. Create a `.env` file with `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` and `CENSUS_API_KEY` (free at https://api.census.gov/data/key_signup.html). `PGPASSWORD` is blank on the development machine because local PostgreSQL (Homebrew, macOS) uses trust authentication; set it if your PostgreSQL requires a password.
-4. Pull the data:
-   - Download the FFIEC files by hand (see Manual downloads), then check them: `python etl/check_ffiec_files.py`
-   - `python etl/extract_fdic_bankfind.py`
-   - `python etl/extract_fdic_sod.py`
-   - `python etl/extract_census_acs.py`
-   - `python etl/extract_cdfi_list.py`
-5. Build the database: `createdb cra_lending`, then `psql -d cra_lending -f sql/schema.sql`
-6. Confirm it worked: `python db_check.py` (should print all table names)
+4. Make sure PostgreSQL is running, then create the database once: `createdb cra_lending`
+5. Download the FFIEC files by hand into `data/manual/ffiec/` (see Manual downloads).
+6. Rebuild the whole database with one command:
+
+   `python run_pipeline.py`
+
+   This runs, in order: the FFIEC file check, the four extract scripts (FDIC institutions and financials, Summary of Deposits, Census ACS and ZCTA file, CDFI list), `etl/transform.py` (writes clean CSVs to `data/clean/`), `etl/load.py` (drops and recreates every table from `sql/schema.sql`, then loads the CSVs), and `etl/quality_checks.py` (prints PASS or FAIL with a number for each check). It stops if any script fails. `data/clean/` is rebuilt on every run and is not committed.
+7. Optional: `python db_check.py` lists the tables in `cra_lending`.
 
 ## AI Usage
-Claude (Anthropic), in a claude.ai project chat, provided step-by-step setup guidance (repository, virtual environment, Git), first drafts of the extract and check scripts, `db_check.py` and `sql/schema.sql`, drafts of this README and `docs/field_sources.md`, and drew `docs/data_flow.png`. I ran every script on my machine and compared row counts against the sources, and Claude tested scripts against the live FDIC, Census and CDFI Fund sources before handing them over. Checking the FFIEC files against their specification caught two problems before any data was loaded: a field width the published specification lists incorrectly, and income codes that differ by county size. All code was checked with Ruff and Semgrep before committing. The business question, target variable, table design, reporting years, choice of revised FFIEC files, ACS release, CDFI county-assignment rule and CDFI flags are my decisions.
+Claude (Anthropic), in a claude.ai project chat, provided step-by-step setup guidance (repository, virtual environment, Git), first drafts of the extract and check scripts, `db_check.py`, `sql/schema.sql`, `etl/transform.py`, `etl/load.py`, `etl/quality_checks.py` and `run_pipeline.py`, drafts of this README, `docs/field_sources.md` and `docs/missing_data.md`, and drew `docs/data_flow.png`. Claude tested the Week 8-9 scripts against copies of my raw files before I ran them, and I then reviewed each script with Claude line by line and replaced code that did not match patterns from class with simpler forms, confirming the output did not change. I ran every script on my machine and compared row counts against the sources. Checking the FFIEC files against their specification caught two problems before any data was loaded: a field width the published specification lists incorrectly, and income codes that differ by county size. All code was checked with Ruff and Semgrep before committing. The business question, target variable, table design, reporting years and time split, choice of revised FFIEC files, ACS release, CDFI county-assignment rule and CDFI flags, the decision to use only prior-year bank financials as features, the four derived features, the dollar floor, and the rows dropped are my decisions.
