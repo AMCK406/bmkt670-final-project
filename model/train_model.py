@@ -53,10 +53,10 @@ print(check.groupby("poverty_group", observed=True)["poverty_rate"].agg(["min", 
 print(check.groupby(["poverty_group", "has_branch"], observed=True)["lmi_lending_share"].agg(["count", "mean"]))
 
 # Chart 1: distribution of the target
-fig, ax = plt.subplots(figsize=(8, 5))
+fig, ax = plt.subplots(figsize=(9, 5))
 ax.hist(train["lmi_lending_share"], bins=40)
 ax.set_title("Bank LMI lending share by county, 2022 (train rows)")
-ax.set_xlabel("Bank's small-business dollars to LMI tracts ÷ its small-business dollars in the county")
+ax.set_xlabel("Bank's LMI share: LMI-tract dollars ÷ all its small-business dollars in the county (0 to 1; 0.25 = 25%)")
 ax.set_ylabel("Number of bank-county rows")
 fig.tight_layout()
 fig.savefig("docs/figures/target_histogram.png")
@@ -67,19 +67,19 @@ fig, ax = plt.subplots(figsize=(8, 5))
 ax.scatter(train["poverty_rate"], train["lmi_lending_share"], s=6, alpha=0.2)
 ax.set_title("County poverty rate vs. bank LMI lending share, 2022 (train rows)")
 ax.set_xlabel("County poverty rate (share of residents below the poverty line)")
-ax.set_ylabel("Bank LMI lending share in the county")
+ax.set_ylabel("Bank LMI lending share in the county (0 to 1)")
 fig.tight_layout()
 fig.savefig("docs/figures/poverty_vs_share.png")
 plt.close(fig)
 
-# Chart 3: average target by county poverty group and branch presence
+# Chart 3: average target by county poverty quartile and branch presence
 means = check.groupby(["poverty_group", "has_branch"], observed=True)["lmi_lending_share"].mean().unstack()
 means.columns = ["No branch in county", "1+ branches in county"]
 fig, ax = plt.subplots(figsize=(8, 5))
 means.plot(kind="bar", ax=ax, rot=0)
 ax.set_title("Average bank LMI lending share by county poverty and branch presence, 2022")
-ax.set_xlabel("County poverty group (quarters of bank-county rows, Q1 = lowest poverty)")
-ax.set_ylabel("Average bank LMI lending share in the county")
+ax.set_xlabel("County poverty quartile (bank-county rows sorted by county poverty rate; Q1 = lowest)")
+ax.set_ylabel("Average bank LMI lending share (0 to 1 scale)")
 fig.tight_layout()
 fig.savefig("docs/figures/share_by_poverty_and_branch.png")
 plt.close(fig)
