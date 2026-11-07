@@ -132,3 +132,22 @@ print(f"Test MAE (2024): {test_mae:.3f}")
 importance = pd.Series(chosen.feature_importances_, index=feature_cols).sort_values(ascending=False)
 print("Top 10 features (random forest importance):")
 print(importance.head(10).round(3))
+
+# Predictions for every ML row, saved to Postgres
+preds = df[["fact_id", "split"]].copy()
+preds["actual"] = df["lmi_lending_share"]
+preds["predicted"] = chosen.predict(df[feature_cols])
+preds["error"] = preds["actual"] - preds["predicted"]
+preds["model_name"] = "random_forest"
+print("Average miss by split (train looks better than it is):")
+print(preds["error"].abs().groupby(preds["split"]).mean().round(3))
+preds.to_csv("data/clean/predictions.csv", index=False)
+
+conn = psycopg2.connect(**DB_CONFIG)
+cur = conn.cursor()
+cur.execute("TRUNCATE predictions")
+with open("data/clean/predictions.csv") as f:
+    cur.copy_expert("COPY predictions (fact_id, split, actual, predicted, error, model_name) FROM STDIN WITH CSV HEADER", f)
+print(f"Saved {cur.rowcount} rows to the predictions table")
+conn.commit()
+conn.close()

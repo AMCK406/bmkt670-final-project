@@ -91,10 +91,23 @@ One row per fact row that meets the inclusion rule and has branch data (34,502 r
 | ml_features_lmi_lending | is_metro | Calculated in Python | dim_county `is_metro` as 1/0 | Encoded feature |
 | ml_features_lmi_lending | tier_intermediate, tier_large | Calculated in Python | 1/0 from `exam_tier_id` (reference: small) | Encoded features |
 | ml_features_lmi_lending | pop_class_large | Calculated in Python | 1 when `pop_class` is "L" (reference: S) | Encoded feature |
-| ml_features_lmi_lending | charter_n, charter_sm, charter_savings | Calculated in Python | 1/0 from `charter_class`: N; SM; SB, SI or SL (reference: NM) | Encoded features |
+| ml_features_lmi_lending | charter_n, charter_sm, charter_savings | Calculated in Python | 1/0 from `charter_class`: N; SM; SB, SI or SL (reference: NM) | Encoded features (`charter_sm` is not used by the model; see Notes) |
 | ml_features_lmi_lending | regulator_occ, regulator_fed | Calculated in Python | 1/0 from `primary_regulator` (reference: FDIC) | Encoded features |
 
 Each encoded group leaves out one category (the reference) so the 0/1 columns are not redundant in a linear regression.
+
+## Predictions table: predictions
+
+One row per ML feature table row (34,502 rows), written by `model/train_model.py` as the last step of `run_pipeline.py`. The script empties the table before writing, so re-running does not create duplicates.
+
+| Table | Field | Comes from | How | Used for |
+|---|---|---|---|---|
+| predictions | fact_id | Joined | ml_features_lmi_lending `fact_id` | Key: primary key; foreign key to fact_bank_county_lending_year; links each prediction to its bank, county and year |
+| predictions | split | Joined | ml_features_lmi_lending `split` | Separates rows the model learned from (train) from rows that show real performance (validate, test) |
+| predictions | actual | Joined | ml_features_lmi_lending `lmi_lending_share` | The bank's real LMI share in the county that year |
+| predictions | predicted | Calculated in Python | Random forest trained on the 2022 rows (`model/train_model.py`), applied to each row's 26 features | Dashboard: the LMI share predicted for a bank with this profile in a county like this |
+| predictions | error | Calculated in Python | `actual` minus `predicted` | Dashboard: positive = the bank sent a larger share of its county lending to LMI tracts than predicted (potential ally); negative = smaller (prospect) |
+| predictions | model_name | Created in Python | "random_forest" | Documentation: which model produced the prediction |
 
 ## Source fields used but not stored
 
@@ -118,7 +131,10 @@ Each encoded group leaves out one category (the reference) so the 0/1 columns ar
 - **Only information available before the reporting year goes into the ML table.** FDIC financials are taken at Dec 31 of the prior year, and exam tier uses the two prior year-ends. Summary of Deposits branch data is from June 30 of the activity year; branch networks change slowly, so it is close to known at the start of the year. `other_reporters_in_county` (known only after the year ends) and the CDFI fields (a 2026 snapshot) stay in the star schema for the dashboard but are not ML features.
 - **Why 2022 to 2024.** 2025 FFIEC data is not yet published. 2022 is the first year FFIEC classified tract income with the 2016-2020 ACS on 2020 census tracts, so earlier years measure the target against a different map. 2020 and 2021 small-business data is also distorted by Paycheck Protection Program loans.
 - **Connecticut.** FFIEC uses Connecticut's new planning regions in 2024, and the Summary of Deposits uses them from 2023; the ACS 2016-2020 uses the old counties. Connecticut 2024 rows are dropped (no ACS county), and Connecticut 2023 branch fields are NULL. See `missing_data.md`.
-- **Schema changes this week.** Added `ml_features_lmi_lending` and `financials_as_of`; ID columns changed from SERIAL to INTEGER because `transform.py` assigns them; FDIC financials moved from Dec 31 of the activity year to Dec 31 of the prior year; `county_deposit_share` divides by the sum of branch deposits.
+- **Schema changes in Weeks 8-9.** Added `ml_features_lmi_lending` and `financials_as_of`; ID columns changed from SERIAL to INTEGER because `transform.py` assigns them; FDIC financials moved from Dec 31 of the activity year to Dec 31 of the prior year; `county_deposit_share` divides by the sum of branch deposits.
+- **Schema change in Weeks 10-11.** Added the `predictions` table, with a foreign key to `fact_bank_county_lending_year`.
+- **`charter_sm` is not a model feature.** It equals `regulator_fed` on all 34,502 rows: state-chartered Fed member banks are exactly the banks the Federal Reserve supervises. The column stays in the ML table; `model/train_model.py` leaves it out, so the model uses 26 features.
+- **Train-row errors understate.** The model learned from the 2022 rows, so their average miss (0.045) is far smaller than on 2023 (0.106) or 2024 (0.115). Only the validate and test rows show real performance.
 - **The target is built from income rows, not Report Level 50.** The Week 5 proposal planned to read the inside-area total from Report Level 50. Checking the 2024 file showed that row exists only for counties where a bank lent both inside and outside its area (144 bank-counties). For counties entirely inside an area, the inside-area income rows equal the county total exactly, so they are the consistent source for both the numerator and the denominator.
 - **Report Level is 3 characters (positions 43 to 45).** The 2024 disclosure file specification lists garbled positions for this field. The width was confirmed against the data.
 - **Known limitations:** the CDFI list is a September 17, 2026 snapshot; ZIPs that exist only for PO boxes or single buildings have no ZCTA and do not place a CDFI in a county (89 of 1,281); ACS values are 2016-2020 estimates in 2020 dollars for all years.
