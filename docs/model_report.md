@@ -17,7 +17,7 @@ The average share climbs from 0.145 in the lowest poverty quartile to 0.290 to 0
 
 ## 2. Error measure: MAE
 
-Mean absolute error (MAE) is the gap between each guessed and actual LMI share, ignoring direction, averaged over all rows. An MAE of 0.10 means guesses miss by 10 percentage points on average; lower is better.
+The target is a number, so models are scored by mean absolute error (MAE): the gap between each guessed and actual LMI share, ignoring direction, averaged over all rows. An MAE of 0.10 means guesses miss by 10 percentage points on average; lower is better.
 
 ## 3. Model comparison (validate rows, 2023)
 
