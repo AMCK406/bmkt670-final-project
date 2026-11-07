@@ -63,7 +63,7 @@ fig.savefig("docs/figures/target_histogram.png")
 plt.close(fig)
 
 # Chart 2: county poverty rate vs. the target
-fig, ax = plt.subplots(figsize=(8, 5))
+fig, ax = plt.subplots(figsize=(9, 5))
 ax.scatter(train["poverty_rate"], train["lmi_lending_share"], s=6, alpha=0.2)
 ax.set_title("County poverty rate vs. bank LMI lending share, 2022 (train rows)")
 ax.set_xlabel("County poverty rate (share of residents below the poverty line)")
@@ -75,7 +75,7 @@ plt.close(fig)
 # Chart 3: average target by county poverty quartile and branch presence
 means = check.groupby(["poverty_group", "has_branch"], observed=True)["lmi_lending_share"].mean().unstack()
 means.columns = ["No branch in county", "1+ branches in county"]
-fig, ax = plt.subplots(figsize=(8, 5))
+fig, ax = plt.subplots(figsize=(9, 5))
 means.plot(kind="bar", ax=ax, rot=0)
 ax.set_title("Average bank LMI lending share by county poverty and branch presence, 2022")
 ax.set_xlabel("County poverty quartile (bank-county rows sorted by county poverty rate; Q1 = lowest)")
