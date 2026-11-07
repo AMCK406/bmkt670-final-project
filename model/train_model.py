@@ -117,3 +117,18 @@ for name, model in models.items():
 
 results = pd.DataFrame(rows, columns=["Model", "Validate MAE", "Better than baseline?"])
 print(results.to_string(index=False, float_format="%.3f"))
+
+# Chosen model: lowest validate MAE, scored once on the test rows
+chosen_name = "Random forest"
+chosen = models[chosen_name]
+X_test = test[feature_cols]
+y_test = test["lmi_lending_share"]
+validate_mae = results.loc[results["Model"] == chosen_name, "Validate MAE"].iloc[0]
+test_mae = mean_absolute_error(y_test, chosen.predict(X_test))
+print(f"Chosen model: {chosen_name}")
+print(f"Validate MAE (2023): {validate_mae:.3f}")
+print(f"Test MAE (2024): {test_mae:.3f}")
+
+importance = pd.Series(chosen.feature_importances_, index=feature_cols).sort_values(ascending=False)
+print("Top 10 features (random forest importance):")
+print(importance.head(10).round(3))
