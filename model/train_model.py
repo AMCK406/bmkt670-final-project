@@ -1,0 +1,84 @@
+# --------------------------------------
+# File: train_model.py
+# Author: Alex McKenzie
+# Purpose: Read the ML feature table from Postgres, explore the train rows, compare a baseline and three models on the validate rows, score the chosen model once on the test rows, and save its predictions to Postgres
+# Created: November 7, 2026
+# --------------------------------------
+
+import os
+import warnings
+
+import matplotlib.pyplot as plt
+import pandas as pd
+import psycopg2
+from dotenv import load_dotenv
+
+warnings.filterwarnings("ignore", message="pandas only supports SQLAlchemy")
+
+load_dotenv(".env")
+
+DB_CONFIG = {
+    "host": os.getenv("PGHOST", "localhost"),
+    "port": os.getenv("PGPORT", "5432"),
+    "dbname": os.getenv("PGDATABASE", "cra_lending"),
+    "user": os.getenv("PGUSER", "postgres"),
+    "password": os.getenv("PGPASSWORD"),
+}
+
+conn = psycopg2.connect(**DB_CONFIG)
+df = pd.read_sql("SELECT * FROM ml_features_lmi_lending ORDER BY fact_id", conn)
+conn.close()
+
+train = df[df["split"] == "train"]
+validate = df[df["split"] == "validate"]
+test = df[df["split"] == "test"]
+
+print(f"Train rows: {len(train)}")
+print(f"Validate rows: {len(validate)}")
+print(f"Test rows: {len(test)}")
+
+print(train["lmi_lending_share"].describe())
+
+corr = train.drop(columns=["fact_id", "bank_id", "county_id", "year_id", "activity_year", "split"]).corr()
+print(corr["lmi_lending_share"].sort_values())
+
+check = train[["poverty_rate", "branches_in_county", "lmi_lending_share"]].dropna()
+print(f"Rows in poverty x branch check: {len(check)} of {len(train)}")
+check["poverty_group"] = pd.qcut(check["poverty_rate"], 4, labels=["Q1 lowest", "Q2", "Q3", "Q4 highest"])
+check["has_branch"] = check["branches_in_county"] > 0
+print(check.groupby("poverty_group", observed=True)["poverty_rate"].agg(["min", "max"]))
+print(check.groupby(["poverty_group", "has_branch"], observed=True)["lmi_lending_share"].agg(["count", "mean"]))
+
+# Chart 1: distribution of the target
+fig, ax = plt.subplots(figsize=(8, 5))
+ax.hist(train["lmi_lending_share"], bins=40)
+ax.set_title("Bank LMI lending share by county, 2022 (train rows)")
+ax.set_xlabel("Bank's small-business dollars to LMI tracts ÷ its small-business dollars in the county")
+ax.set_ylabel("Number of bank-county rows")
+fig.tight_layout()
+fig.savefig("docs/figures/target_histogram.png")
+plt.close(fig)
+
+# Chart 2: county poverty rate vs. the target
+fig, ax = plt.subplots(figsize=(8, 5))
+ax.scatter(train["poverty_rate"], train["lmi_lending_share"], s=6, alpha=0.2)
+ax.set_title("County poverty rate vs. bank LMI lending share, 2022 (train rows)")
+ax.set_xlabel("County poverty rate (share of residents below the poverty line)")
+ax.set_ylabel("Bank LMI lending share in the county")
+fig.tight_layout()
+fig.savefig("docs/figures/poverty_vs_share.png")
+plt.close(fig)
+
+# Chart 3: average target by county poverty group and branch presence
+means = check.groupby(["poverty_group", "has_branch"], observed=True)["lmi_lending_share"].mean().unstack()
+means.columns = ["No branch in county", "1+ branches in county"]
+fig, ax = plt.subplots(figsize=(8, 5))
+means.plot(kind="bar", ax=ax, rot=0)
+ax.set_title("Average bank LMI lending share by county poverty and branch presence, 2022")
+ax.set_xlabel("County poverty group (quarters of bank-county rows, Q1 = lowest poverty)")
+ax.set_ylabel("Average bank LMI lending share in the county")
+fig.tight_layout()
+fig.savefig("docs/figures/share_by_poverty_and_branch.png")
+plt.close(fig)
+
+print("Saved 3 charts to docs/figures/")
