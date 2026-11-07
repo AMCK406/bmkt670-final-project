@@ -12,6 +12,9 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import psycopg2
 from dotenv import load_dotenv
+from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
+from sklearn.linear_model import LinearRegression
+from sklearn.metrics import mean_absolute_error
 
 warnings.filterwarnings("ignore", message="pandas only supports SQLAlchemy")
 
@@ -82,3 +85,35 @@ fig.savefig("docs/figures/share_by_poverty_and_branch.png")
 plt.close(fig)
 
 print("Saved 3 charts to docs/figures/")
+
+# Baseline: guess the 2022 average share for every 2023 row
+baseline_guess = train["lmi_lending_share"].mean()
+baseline_mae = mean_absolute_error(validate["lmi_lending_share"], [baseline_guess] * len(validate))
+print(f"Baseline guess (2022 average share): {baseline_guess:.3f}")
+print(f"Baseline MAE on 2023 validate rows: {baseline_mae:.3f}")
+
+# charter_sm matches regulator_fed on every row, so it is left out
+feature_cols = df.columns.drop(["fact_id", "bank_id", "county_id", "year_id", "activity_year", "split", "lmi_lending_share", "charter_sm"])
+print(f"Feature columns: {len(feature_cols)}")
+print(f"Blank feature cells across all splits: {df[feature_cols].isna().sum().sum()}")
+
+X_train = train[feature_cols]
+y_train = train["lmi_lending_share"]
+X_validate = validate[feature_cols]
+y_validate = validate["lmi_lending_share"]
+
+models = {
+    "Linear regression": LinearRegression(),
+    "Random forest": RandomForestRegressor(random_state=42),
+    "Gradient boosting": GradientBoostingRegressor(random_state=42),
+    "Gradient boosting (300 trees, depth 5)": GradientBoostingRegressor(n_estimators=300, max_depth=5, random_state=42),
+}
+
+rows = [["Baseline (2022 average)", baseline_mae, "—"]]
+for name, model in models.items():
+    model.fit(X_train, y_train)
+    mae = mean_absolute_error(y_validate, model.predict(X_validate))
+    rows.append([name, mae, "Yes" if mae < baseline_mae else "No"])
+
+results = pd.DataFrame(rows, columns=["Model", "Validate MAE", "Better than baseline?"])
+print(results.to_string(index=False, float_format="%.3f"))
