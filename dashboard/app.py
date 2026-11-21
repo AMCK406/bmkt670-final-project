@@ -58,12 +58,35 @@ history_all = run_query("""
 """)
 history_all["state"] = history_all["county_name"].str.split(", ").str[-1]
 
+preds_all = run_query("""
+    WITH county_lmi AS (
+        SELECT county_id, COALESCE(SUM(lmi_loan_amt), 0) AS county_lmi_amt
+        FROM fact_bank_county_lending_year
+        GROUP BY county_id
+    )
+    SELECT p.fact_id, p.split, p.actual, p.predicted, p.error,
+           b.bank_name, c.county_name, y.activity_year,
+           cl.county_lmi_amt = 0 AS no_lmi_county
+    FROM predictions p
+    JOIN fact_bank_county_lending_year f ON f.fact_id = p.fact_id
+    JOIN dim_bank b ON b.bank_id = f.bank_id
+    JOIN dim_county c ON c.county_id = f.county_id
+    JOIN dim_year y ON y.year_id = f.year_id
+    JOIN county_lmi cl ON cl.county_id = f.county_id
+""")
+preds_all["state"] = preds_all["county_name"].str.split(", ").str[-1]
+
+baseline_guess = preds_all.loc[preds_all["split"] == "train", "actual"].mean()
+test_mae = preds_all.loc[preds_all["split"] == "test", "error"].abs().mean()
+
 page = st.sidebar.radio("Page", ["1. What happened", "2. How good are the predictions", "3. What should we do"])
 states = ["All states"] + sorted(history_all["state"].unique())
 state = st.sidebar.selectbox("State", states)
 history = history_all
+preds = preds_all
 if state != "All states":
     history = history_all[history_all["state"] == state]
+    preds = preds_all[preds_all["state"] == state]
 
 if page == "1. What happened":
     st.title("What happened: LMI small-business lending, 2022-2024")
@@ -80,7 +103,7 @@ if page == "1. What happened":
     fig.tight_layout()
     st.pyplot(fig)
     plt.close(fig)
-    st.caption("Each bar is one bank's small-business loan dollars in low- and moderate-income (LMI) census tracts, summed over its assessment-area counties in the selected state and over 2022-2024. (CDFI) marks a certified CDFI bank or a bank whose holding company is certified.")
+    st.caption("Each bar is one bank's small-business loan dollars in low- and moderate-income (LMI) census tracts across its assessment-area counties in the selected state, 2022-2024 combined, with (CDFI) marking a certified CDFI bank or a bank whose holding company is certified.")
 
     st.subheader("Average bank-county LMI lending share: selected state vs. all states")
     lending_all = history_all[~history_all["no_lmi_county"]]
@@ -97,12 +120,48 @@ if page == "1. What happened":
     fig.tight_layout()
     st.pyplot(fig)
     plt.close(fig)
-    st.caption("Each point is the average, across bank-county rows, of one bank's LMI-tract small-business dollars divided by all its small-business dollars in that county. A falling line means the state's banks are sending a smaller share of their small-business lending to LMI tracts. This is small-business lending only, part of the CRA lending test, not community development lending.")
+    st.caption("Each point is the average, across bank-county rows, of a bank's LMI-tract share of its small-business lending dollars in a county (small-business lending only, part of the CRA lending test, not community development lending).")
     st.write(f"Left out of this chart: {history['no_lmi_county'].sum():,} bank-county rows in the selected state, in counties where no reporting bank made any LMI loan in 2022-2024 (likely no LMI tracts).")
 
 elif page == "2. How good are the predictions":
-    st.title("How good are the predictions")
-    st.info("Built in the next step.")
+    st.title("How good are the predictions: can we trust the model, and where does it miss?")
+    st.write(f"State: **{state}**")
+    scored = preds[preds["split"] != "train"]
+
+    st.subheader("Predicted vs. actual LMI lending share, 2023 and 2024")
+    fig, ax = plt.subplots(figsize=(9, 6))
+    for split, label in [("validate", "2023 (validate)"), ("test", "2024 (test)")]:
+        part = scored[scored["split"] == split]
+        ax.scatter(part["actual"], part["predicted"], s=6, alpha=0.2, label=label)
+    ax.plot([0, 1], [0, 1], color="black", linewidth=1, label="Perfect prediction")
+    ax.set_xlabel("Actual LMI lending share (0 to 1)")
+    ax.set_ylabel("Predicted LMI lending share (0 to 1)")
+    ax.legend()
+    fig.tight_layout()
+    st.pyplot(fig)
+    plt.close(fig)
+    st.caption("Each dot is one bank-county-year the model did not learn from, and the farther a dot sits from the diagonal line, the bigger the model's miss.")
+
+    st.subheader("Model vs. baseline: average miss (MAE)")
+    rows = []
+    for split, label in [("validate", "2023 (validate)"), ("test", "2024 (test)")]:
+        part = scored[scored["split"] == split]
+        rows.append([label, len(part), part["error"].abs().mean(), (part["actual"] - baseline_guess).abs().mean()])
+    mae_table = pd.DataFrame(rows, columns=["Year", "Bank-county rows", "Model MAE", "Baseline MAE"])
+    st.dataframe(mae_table.round(3), hide_index=True)
+    st.caption(f"MAE is the average gap between predicted and actual LMI share, ignoring direction; the baseline guesses the 2022 average share ({baseline_guess:.3f}) for every row, and lower is better.")
+
+    st.subheader("Biggest misses, 2023 and 2024")
+    misses = scored.copy()
+    misses["abs_error"] = misses["error"].abs()
+    misses["times_mae"] = misses["abs_error"] / test_mae
+    misses["unusual"] = misses["times_mae"] > 2
+    top_misses = misses.sort_values("abs_error", ascending=False).head(15)
+    show = top_misses[["bank_name", "county_name", "activity_year", "actual", "predicted", "error", "times_mae", "unusual", "no_lmi_county"]]
+    show.columns = ["Bank", "County", "Year", "Actual share", "Predicted share", "Actual minus predicted", "Times the model's MAE", "Unusual (over 2x MAE)", "No LMI lending in county"]
+    st.dataframe(show.round(3), hide_index=True)
+    st.caption(f"Times the model's MAE divides each miss by the model's 2024 test MAE for all states ({test_mae:.3f}); {misses['unusual'].sum():,} of {len(misses):,} rows shown on this page are unusual misses.")
+    st.write("**Most unusual miss (all states):** BMO Bank sent 0.99 of its 2024 small-business loan dollars in Ford County, Kansas to LMI tracts against a predicted 0.117, a miss 7.6 times the model's MAE. The model sees only county-wide traits such as poverty and income, so it cannot know whether a bank's branches and borrowers cluster in a county's LMI tracts, which can push a bank's share toward 1.0 whatever the county average.")
 
 else:
     st.title("What should we do")
