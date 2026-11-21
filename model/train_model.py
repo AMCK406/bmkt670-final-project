@@ -145,7 +145,7 @@ preds.to_csv("data/clean/predictions.csv", index=False)
 
 conn = psycopg2.connect(**DB_CONFIG)
 cur = conn.cursor()
-cur.execute("TRUNCATE predictions")
+cur.execute("TRUNCATE predictions CASCADE")
 with open("data/clean/predictions.csv") as f:
     cur.copy_expert("COPY predictions (fact_id, split, actual, predicted, error, model_name) FROM STDIN WITH CSV HEADER", f)
 print(f"Saved {cur.rowcount} rows to the predictions table")

@@ -1,3 +1,4 @@
 parameter_name,value,units,applies_to,derivation,date_set
 inclusion_count_floor,20,loans,2022-2024,"Week 5 proposal: the LMI share is unstable below 20 loans",2026-09-25
 inclusion_dollar_floor,1814,$ thousands,2022-2024,"20 loans x the median dollars per loan ($90.7K) among 2022-2024 bank-county-years with 20 or more loans",2026-10-25
+ai_summary_state_fips,30,state FIPS code,2024,"Coalition footprint: Montana (state FIPS 30); ai/generate_summaries.py writes AI summaries only for this state's 2024 test rows, keeping each run small and checkable",2026-11-21

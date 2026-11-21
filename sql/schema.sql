@@ -1,10 +1,11 @@
 -- --------------------------------------
 -- File: schema.sql
 -- Author: Alex McKenzie
--- Purpose: Build the cra_lending star schema (dimension tables, fact table, analysis parameters, ML feature table, model predictions)
+-- Purpose: Build the cra_lending star schema (dimension tables, fact table, analysis parameters, ML feature table, model predictions, AI summaries)
 -- Created: October 11, 2026
 -- --------------------------------------
 
+DROP TABLE IF EXISTS ai_summaries CASCADE;
 DROP TABLE IF EXISTS predictions CASCADE;
 DROP TABLE IF EXISTS ml_features_lmi_lending CASCADE;
 DROP TABLE IF EXISTS fact_bank_county_lending_year CASCADE;
@@ -146,4 +147,11 @@ CREATE TABLE predictions (
     predicted  NUMERIC NOT NULL,
     error      NUMERIC NOT NULL,
     model_name TEXT NOT NULL
+);
+
+-- One row = one AI-written plain-language summary of one prediction (2024 test rows in the state set in analysis_parameters)
+CREATE TABLE ai_summaries (
+    fact_id    INTEGER PRIMARY KEY REFERENCES predictions (fact_id),
+    summary    TEXT NOT NULL,
+    created_at TIMESTAMP NOT NULL
 );
