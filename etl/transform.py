@@ -189,7 +189,7 @@ dim_county.loc[dim_county["median_hh_income"] < 0, "median_hh_income"] = None
 dim_county = dim_county.merge(metro[["county_fips", "is_metro"]], on="county_fips", how="left")
 
 # CDFI count per county: each ZIP goes to the county holding the largest share of its land area
-cdfi = pd.read_excel(RAW + "cdfi_certified_list_raw.xlsx", sheet_name="List of Certified CDFIs", header=8,
+cdfi = pd.read_excel("data/manual/cdfi/cdfi_certified_list.xlsx", sheet_name="List of Certified CDFIs", header=8,
                      dtype=str)
 zcta = pd.read_csv(RAW + "census_zcta_county_2020_raw.csv", dtype=str)
 zcta = zcta[zcta["GEOID_ZCTA5_20"].notna()].copy()
