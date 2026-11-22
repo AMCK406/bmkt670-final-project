@@ -166,7 +166,7 @@ elif page == "2. How good are the predictions":
         part = scored[scored["split"] == split]
         rows.append([label, len(part), part["error"].abs().mean(), (part["actual"] - baseline_guess).abs().mean()])
     mae_table = pd.DataFrame(rows, columns=["Year", "Bank-county rows", "Model MAE", "Baseline MAE"])
-    st.dataframe(mae_table.round(3), hide_index=True)
+    st.table(mae_table.set_index("Year").style.format(precision=3))
     st.caption(f"MAE is the average gap between predicted and actual LMI share, ignoring direction; the baseline guesses the 2022 average share ({baseline_guess:.3f}) for every row, and lower is better.")
 
     st.subheader("Biggest misses, 2023 and 2024")
@@ -177,7 +177,7 @@ elif page == "2. How good are the predictions":
     top_misses = misses.sort_values("abs_error", ascending=False).head(15)
     show = top_misses[["bank_name", "county_name", "activity_year", "actual", "predicted", "error", "times_mae", "unusual", "no_lmi_county"]]
     show.columns = ["Bank", "County", "Year", "Actual share", "Predicted share", "Actual minus predicted", "Times the model's MAE", "Unusual (over 2x MAE)", "No LMI lending in county"]
-    st.dataframe(show.round(3), hide_index=True)
+    st.table(show.set_index("Bank").style.format(precision=3))
     st.caption(f"Times the model's MAE divides each miss by the model's 2024 test MAE for all states ({test_mae:.3f}); {misses['unusual'].sum():,} of {len(misses):,} rows shown on this page are unusual misses.")
     all_scored = preds_all[preds_all["split"] != "train"].copy()
     all_scored["abs_error"] = all_scored["error"].abs()
@@ -208,9 +208,9 @@ else:
         show = calls[["county_name", "bank_name", "tier_label", "actual", "predicted", "gap_dollars", "call"]].copy()
         show["actual"] = (show["actual"] * 100).round(1)
         show["predicted"] = (show["predicted"] * 100).round(1)
-        show["gap_dollars"] = show["gap_dollars"].round(0)
+        show["gap_dollars"] = show["gap_dollars"].round(0).astype(int)
         show.columns = ["County", "Bank", "Exam tier", "2024 LMI share (%)", "Predicted share (%)", "LMI dollars vs. prediction ($ thousands)", "Call"]
-        st.dataframe(show, hide_index=True)
+        st.table(show.set_index("County").style.format(precision=1))
         st.caption(f"Ally: actual LMI share more than the model's typical miss ({test_mae * 100:.1f} points) above prediction; Prospect: more than that below; Low priority: within it. AI call notes for allies and prospects appear in full below. Left out: {skipped:,} rows in counties with no LMI lending by any reporting bank.")
 
         st.markdown("**AI call notes for allies and prospects:**")
@@ -223,10 +223,10 @@ else:
 
         st.subheader("Across the counties you picked")
         rollup = calls.groupby(["bank_name", "call"]).size().unstack(fill_value=0)
-        rollup["LMI dollars vs. prediction ($ thousands)"] = calls.groupby("bank_name")["gap_dollars"].sum().round(0)
+        rollup["LMI dollars vs. prediction ($ thousands)"] = calls.groupby("bank_name")["gap_dollars"].sum().round(0).astype(int)
         rollup = rollup.sort_values("LMI dollars vs. prediction ($ thousands)")
         rollup.index.name = "Bank"
-        st.dataframe(rollup)
+        st.table(rollup)
         st.caption("Each bank's count of counties under each call, and its LMI small-business dollars above (positive) or below (negative) prediction summed across the counties you picked, so a CDFI lending across county lines sees each bank's whole footprint.")
 
         mt_all = history_all[history_all["state"] == "Montana"]
