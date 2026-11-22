@@ -1,7 +1,7 @@
 # --------------------------------------
 # File: run_pipeline.py
 # Author: Alex McKenzie
-# Purpose: Rebuild the cra_lending database from scratch: extract, transform, load, run the data quality checks, then train the model and save its predictions
+# Purpose: Rebuild the cra_lending database from scratch: extract, transform, load, run the data quality checks, train the model and save its predictions, then write the AI summaries
 # Created: October 25, 2026
 # --------------------------------------
 
@@ -19,6 +19,7 @@ steps = [
     "etl/load.py",                   # rebuild tables, then load into Postgres
     "etl/quality_checks.py",         # print PASS/FAIL for each check
     "model/train_model.py",          # baseline, model comparison, test score, predictions table
+    "ai/generate_summaries.py",      # AI call notes for the 2024 test rows in the state set in analysis_parameters
 ]
 
 for step in steps:
