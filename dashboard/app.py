@@ -8,6 +8,7 @@
 import os
 import warnings
 
+import joblib
 import matplotlib.pyplot as plt
 import pandas as pd
 import psycopg2
@@ -35,6 +36,11 @@ def run_query(sql):
     df = pd.read_sql(sql, conn)
     conn.close()
     return df
+
+
+@st.cache_resource
+def load_model():
+    return joblib.load("model/lmi_share_model.joblib")
 
 
 history_all = run_query("""
@@ -65,19 +71,31 @@ preds_all = run_query("""
         GROUP BY county_id
     )
     SELECT p.fact_id, p.split, p.actual, p.predicted, p.error,
-           b.bank_name, c.county_name, y.activity_year,
-           cl.county_lmi_amt = 0 AS no_lmi_county
+           b.bank_name, c.county_name, y.activity_year, t.tier_label, f.sb_loan_amt,
+           cl.county_lmi_amt = 0 AS no_lmi_county,
+           s.summary
     FROM predictions p
     JOIN fact_bank_county_lending_year f ON f.fact_id = p.fact_id
     JOIN dim_bank b ON b.bank_id = f.bank_id
     JOIN dim_county c ON c.county_id = f.county_id
     JOIN dim_year y ON y.year_id = f.year_id
+    LEFT JOIN dim_exam_tier t ON t.exam_tier_id = f.exam_tier_id
     JOIN county_lmi cl ON cl.county_id = f.county_id
+    LEFT JOIN ai_summaries s ON s.fact_id = p.fact_id
 """)
 preds_all["state"] = preds_all["county_name"].str.split(", ").str[-1]
 
+features_2024 = run_query("""
+    SELECT m.*, b.bank_name, c.county_name
+    FROM ml_features_lmi_lending m
+    JOIN dim_bank b ON b.bank_id = m.bank_id
+    JOIN dim_county c ON c.county_id = m.county_id
+    WHERE m.split = 'test'
+""")
+
 baseline_guess = preds_all.loc[preds_all["split"] == "train", "actual"].mean()
 test_mae = preds_all.loc[preds_all["split"] == "test", "error"].abs().mean()
+no_lmi_counties = set(history_all.loc[history_all["no_lmi_county"], "county_name"])
 
 page = st.sidebar.radio("Page", ["1. What happened", "2. How good are the predictions", "3. What should we do"])
 states = ["All states"] + sorted(history_all["state"].unique())
@@ -164,5 +182,81 @@ elif page == "2. How good are the predictions":
     st.write("**Most unusual miss (all states):** BMO Bank sent 0.99 of its 2024 small-business loan dollars in Ford County, Kansas to LMI tracts against a predicted 0.117, a miss 7.6 times the model's MAE. The model sees only county-wide traits such as poverty and income, so it cannot know whether a bank's branches and borrowers cluster in a county's LMI tracts, which can push a bank's share toward 1.0 whatever the county average.")
 
 else:
-    st.title("What should we do")
-    st.info("Built in a later step.")
+    st.title("What should we do: which banks to approach in a county, and as an ally or a prospect?")
+    st.write(f"State: **{state}**")
+
+    if state == "All states":
+        st.info("Pick a state in the sidebar to see its county call list and the 2025 planner.")
+    else:
+        st.subheader("County call list, 2024")
+        latest = preds[preds["split"] == "test"].copy()
+        skipped = latest["no_lmi_county"].sum()
+        latest = latest[~latest["no_lmi_county"]]
+        counties = sorted(latest["county_name"].unique())
+        picked = st.multiselect("Counties (a bank shows up if it lends in any county you pick)", counties, default=counties)
+        latest = latest[latest["county_name"].isin(picked)]
+        latest["gap_dollars"] = latest["error"] * latest["sb_loan_amt"]
+        latest["call"] = "Low priority"
+        latest.loc[latest["error"] > test_mae, "call"] = "Ally"
+        latest.loc[latest["error"] < -test_mae, "call"] = "Prospect"
+        latest["call_rank"] = (latest["call"] == "Low priority").astype(int)
+        latest["abs_gap"] = latest["gap_dollars"].abs()
+        calls = latest.sort_values(["call_rank", "abs_gap"], ascending=[True, False])
+        show = calls[["county_name", "bank_name", "tier_label", "actual", "predicted", "gap_dollars", "call"]].copy()
+        show["actual"] = (show["actual"] * 100).round(1)
+        show["predicted"] = (show["predicted"] * 100).round(1)
+        show["gap_dollars"] = show["gap_dollars"].round(0)
+        show.columns = ["County", "Bank", "Exam tier", "2024 LMI share (%)", "Predicted share (%)", "LMI dollars vs. prediction ($ thousands)", "Call"]
+        st.dataframe(show, hide_index=True)
+        st.caption(f"Ally: actual LMI share more than the model's typical miss ({test_mae * 100:.1f} points) above prediction; Prospect: more than that below; Low priority: within it. AI call notes for allies and prospects appear in full below. Left out: {skipped:,} rows in counties with no LMI lending by any reporting bank.")
+
+        st.markdown("**AI call notes for allies and prospects:**")
+        noted = calls[(calls["call"] != "Low priority") & calls["summary"].notna()]
+        if len(noted) == 0:
+            st.caption("No AI call notes for the counties picked; notes cover only the coalition footprint state set in analysis_parameters.")
+        for _, r in noted.iterrows():
+            note = r["summary"].replace("$", "\\$")
+            st.markdown(f"- **{r['call']}, {r['county_name']}:** {note}")
+
+        st.subheader("Across the counties you picked")
+        rollup = calls.groupby(["bank_name", "call"]).size().unstack(fill_value=0)
+        rollup["LMI dollars vs. prediction ($ thousands)"] = calls.groupby("bank_name")["gap_dollars"].sum().round(0)
+        rollup = rollup.sort_values("LMI dollars vs. prediction ($ thousands)")
+        rollup.index.name = "Bank"
+        st.dataframe(rollup)
+        st.caption("Each bank's count of counties under each call, and its LMI small-business dollars above (positive) or below (negative) prediction summed across the counties you picked, so a CDFI lending across county lines sees each bank's whole footprint.")
+
+        st.subheader("Recommendations (Montana, the coalition footprint)")
+        st.markdown("""
+1. **Move on Montana now.** The average bank-county LMI lending share in Montana fell from 0.199 to 0.173 from 2022 to 2024, while the national average held near 0.25 (0.249 to 0.245) (Page 1). The gap with the nation is widening, so the lending-test pressure behind a loan purchase or participation pitch is growing.
+2. **Lead with the largest dollar gaps.** Start with prospects such as Opportunity Bank of Montana in Lewis and Clark County, \\$2.7 million below its predicted LMI lending (call list), and approach allies such as Glacier Bank, Montana's largest LMI small-business lender at about \\$165 million over 2022-2024 (Page 1), which runs \\$2.4 million above prediction in Lincoln County (call list).
+3. **Don't act on gaps inside the model's typical miss.** The model's average miss is 11.5 percentage points nationally and 9.2 in Montana (Page 2); a bank within that band is low priority, however its raw share looks.
+""")
+        st.markdown("**Limit:** the model sees only county-wide traits and each bank's own lending totals. It cannot see where in a county a bank's branches and borrowers sit, or any community development lending or investment, and counties with no LMI lending stand in for counties with no LMI tracts. Confirm a bank's actual LMI tracts before the meeting.")
+
+        st.subheader("Plan 2025: predicted LMI share for a bank in a county")
+        model = load_model()
+        options = features_2024[features_2024["county_name"].str.endswith(", " + state)]
+        bank = st.selectbox("Bank", sorted(options["bank_name"].unique()))
+        bank_rows = options[options["bank_name"] == bank]
+        county = st.selectbox("County", sorted(bank_rows["county_name"].unique()))
+        row = bank_rows[bank_rows["county_name"] == county].iloc[[0]].copy()
+        branches = st.number_input("This bank's branches in the county in 2025", min_value=0, value=int(row["branches_in_county"].iloc[0]), step=1)
+        row["branches_in_county"] = branches
+        row["bank_age_years"] = row["bank_age_years"] + 1
+        predicted_2025 = model.predict(row[model.feature_names_in_])[0]
+        low = max(predicted_2025 - test_mae, 0)
+        high = min(predicted_2025 + test_mae, 1)
+        actual_2024 = row["lmi_lending_share"].iloc[0]
+        gap = actual_2024 - predicted_2025
+        planned_call = "Low priority"
+        if gap > test_mae:
+            planned_call = "Ally"
+        elif gap < -test_mae:
+            planned_call = "Prospect"
+        st.metric("Predicted 2025 LMI share", f"{predicted_2025 * 100:.1f}%")
+        st.write(f"Range: {low * 100:.1f}% to {high * 100:.1f}% (prediction plus or minus the model's typical miss of {test_mae * 100:.1f} points).")
+        st.write(f"2024 actual: {actual_2024 * 100:.1f}%. If 2025 matches 2024, the call would be **{planned_call}**.")
+        if county in no_lmi_counties:
+            st.warning("No reporting bank made an LMI loan in this county in 2022-2024; it likely has no LMI tracts, so this prediction should not drive outreach.")
+        st.caption("Every input except branches is carried forward from the bank's 2024 row (bank financials as of Dec 31, 2023; branches and deposits as of June 2024), so treat this as a planning estimate.")
