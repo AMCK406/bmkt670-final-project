@@ -1,13 +1,14 @@
 # --------------------------------------
 # File: train_model.py
 # Author: Alex McKenzie
-# Purpose: Read the ML feature table from Postgres, explore the train rows, compare a baseline and three models on the validate rows, score the chosen model once on the test rows, and save its predictions to Postgres
+# Purpose: Read the ML feature table from Postgres, explore the train rows, compare a baseline and three models on the validate rows, score the chosen model once on the test rows, save the chosen model to a file, and save its predictions to Postgres
 # Created: November 7, 2026
 # --------------------------------------
 
 import os
 import warnings
 
+import joblib
 import matplotlib.pyplot as plt
 import pandas as pd
 import psycopg2
@@ -128,6 +129,10 @@ test_mae = mean_absolute_error(y_test, chosen.predict(X_test))
 print(f"Chosen model: {chosen_name}")
 print(f"Validate MAE (2023): {validate_mae:.3f}")
 print(f"Test MAE (2024): {test_mae:.3f}")
+
+# Save the chosen model so the dashboard can predict without retraining
+joblib.dump(chosen, "model/lmi_share_model.joblib", compress=3)
+print("Saved the chosen model to model/lmi_share_model.joblib")
 
 importance = pd.Series(chosen.feature_importances_, index=feature_cols).sort_values(ascending=False)
 print("Top 10 features (random forest importance):")
