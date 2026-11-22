@@ -179,7 +179,10 @@ elif page == "2. How good are the predictions":
     show.columns = ["Bank", "County", "Year", "Actual share", "Predicted share", "Actual minus predicted", "Times the model's MAE", "Unusual (over 2x MAE)", "No LMI lending in county"]
     st.dataframe(show.round(3), hide_index=True)
     st.caption(f"Times the model's MAE divides each miss by the model's 2024 test MAE for all states ({test_mae:.3f}); {misses['unusual'].sum():,} of {len(misses):,} rows shown on this page are unusual misses.")
-    st.write("**Most unusual miss (all states):** BMO Bank sent 0.99 of its 2024 small-business loan dollars in Ford County, Kansas to LMI tracts against a predicted 0.117, a miss 7.6 times the model's MAE. The model sees only county-wide traits such as poverty and income, so it cannot know whether a bank's branches and borrowers cluster in a county's LMI tracts, which can push a bank's share toward 1.0 whatever the county average.")
+    all_scored = preds_all[preds_all["split"] != "train"].copy()
+    all_scored["abs_error"] = all_scored["error"].abs()
+    worst = all_scored.sort_values("abs_error", ascending=False).iloc[0]
+    st.write(f"**Most unusual miss (all states):** {worst['bank_name']} sent {worst['actual']:.2f} of its {worst['activity_year']} small-business loan dollars in {worst['county_name']} to LMI tracts against a predicted {worst['predicted']:.3f}, a miss {worst['abs_error'] / test_mae:.1f} times the model's MAE. The model sees only county-wide traits such as poverty and income, so it cannot know whether a bank's branches and borrowers cluster in or away from a county's LMI tracts, which can push a bank's share far from what the county average suggests.")
 
 else:
     st.title("What should we do: which banks to approach in a county, and as an ally or a prospect?")
@@ -226,11 +229,22 @@ else:
         st.dataframe(rollup)
         st.caption("Each bank's count of counties under each call, and its LMI small-business dollars above (positive) or below (negative) prediction summed across the counties you picked, so a CDFI lending across county lines sees each bank's whole footprint.")
 
+        mt_all = history_all[history_all["state"] == "Montana"]
+        mt_trend = mt_all[~mt_all["no_lmi_county"]].groupby("activity_year")["lmi_lending_share"].mean()
+        nat_trend = history_all[~history_all["no_lmi_county"]].groupby("activity_year")["lmi_lending_share"].mean()
+        glacier_total = mt_all.loc[mt_all["bank_name"] == "Glacier Bank", "lmi_loan_amt"].sum()
+        mt_test = preds_all[(preds_all["state"] == "Montana") & (preds_all["split"] == "test")]
+        mt_mae = mt_test["error"].abs().mean()
+        opp = mt_test[(mt_test["bank_name"] == "Opportunity Bank of Montana") & (mt_test["county_name"] == "Lewis and Clark County, Montana")].iloc[0]
+        glacier_lincoln = mt_test[(mt_test["bank_name"] == "Glacier Bank") & (mt_test["county_name"] == "Lincoln County, Montana")].iloc[0]
+        opp_gap = abs(opp["error"] * opp["sb_loan_amt"]) / 1000
+        lincoln_gap = glacier_lincoln["error"] * glacier_lincoln["sb_loan_amt"] / 1000
+
         st.subheader("Recommendations (Montana, the coalition footprint)")
-        st.markdown("""
-1. **Move on Montana now.** The average bank-county LMI lending share in Montana fell from 0.199 to 0.173 from 2022 to 2024, while the national average held near 0.25 (0.249 to 0.245) (Page 1). The gap with the nation is widening, so the lending-test pressure behind a loan purchase or participation pitch is growing.
-2. **Lead with the largest dollar gaps.** Start with prospects such as Opportunity Bank of Montana in Lewis and Clark County, \\$2.7 million below its predicted LMI lending (call list), and approach allies such as Glacier Bank, Montana's largest LMI small-business lender at about \\$165 million over 2022-2024 (Page 1), which runs \\$2.4 million above prediction in Lincoln County (call list).
-3. **Don't act on gaps inside the model's typical miss.** The model's average miss is 11.5 percentage points nationally and 9.2 in Montana (Page 2); a bank within that band is low priority, however its raw share looks.
+        st.markdown(f"""
+1. **Move on Montana now.** The average bank-county LMI lending share in Montana went from {mt_trend.iloc[0]:.3f} in 2022 to {mt_trend.iloc[-1]:.3f} in 2024, while the national average went from {nat_trend.iloc[0]:.3f} to {nat_trend.iloc[-1]:.3f} (Page 1). The gap with the nation is widening, so the lending-test pressure behind a loan purchase or participation pitch is growing.
+2. **Lead with the largest dollar gaps.** Start with prospects such as Opportunity Bank of Montana in Lewis and Clark County, \\${opp_gap:.1f} million below its predicted LMI lending (call list), and approach allies such as Glacier Bank, Montana's largest LMI small-business lender at about \\${glacier_total / 1000:.0f} million over 2022-2024 (Page 1), which runs \\${lincoln_gap:.1f} million above prediction in Lincoln County (call list).
+3. **Don't act on gaps inside the model's typical miss.** The model's average miss is {test_mae * 100:.1f} percentage points nationally and {mt_mae * 100:.1f} in Montana's 2024 rows (Page 2); a bank within that band is low priority, however its raw share looks.
 """)
         st.markdown("**Limit:** the model sees only county-wide traits and each bank's own lending totals. It cannot see where in a county a bank's branches and borrowers sit, or any community development lending or investment, and counties with no LMI lending stand in for counties with no LMI tracts. Confirm a bank's actual LMI tracts before the meeting.")
 
