@@ -1,9 +1,11 @@
 .venv/
 .env
-data/raw/
+data/raw/*
+!data/raw/.gitkeep
 __pycache__/
 *.pyc
 .DS_Store
 
-data/clean/
+data/clean/*
+!data/clean/.gitkeep
 model/*.joblib
