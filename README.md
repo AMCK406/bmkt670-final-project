@@ -61,19 +61,59 @@ Counties where no reporting bank made any LMI loan in 2022-2024 (likely no LMI t
 ## AI Feature
 `ai/generate_summaries.py` writes a short call note for each 2024 bank-county prediction in the state set in `analysis_parameters` (Montana), using the Claude API (`claude-haiku-5-5`), and saves the notes to the `ai_summaries` table. The recommendation in each note (ally, prospect or low priority) is set in Python from the gap between actual and predicted share and the model's 2024 test MAE; the model only writes it up from the facts it is given. One run makes 57 calls and costs about half a cent. The prompt, the checks of the output, and the cost estimate are in `docs/dashboard_notes.md`.
 
-## How to Run
-Run every command from the repository's top folder (`bmkt670-final-project`). The scripts use paths relative to that folder.
+## Repository Layout
 
-1. Create and activate a virtual environment: `python3.11 -m venv .venv`, then `source .venv/bin/activate`
+```
+bmkt670-final-project/
+├── README.md
+├── requirements.txt
+├── .gitignore
+├── .env.example        # variable names for .env, no values
+├── .env                # your settings and keys (not committed)
+├── run_pipeline.py     # one command: extract, transform, load, checks, model, AI notes
+├── db_check.py         # lists the tables in the database
+├── sql/schema.sql      # creates every table
+├── etl/                # FFIEC and CDFI file checks, FDIC and Census extracts, transform.py, load.py, quality_checks.py
+├── model/              # train_model.py; the saved model file is written here (not committed)
+├── ai/                 # generate_summaries.py: AI call notes
+├── dashboard/          # app.py: Streamlit dashboard
+├── data/
+│   ├── manual/         # committed: FFIEC zips, CDFI list snapshot, analysis_parameters.csv
+│   ├── raw/            # API pulls written by the extract scripts (not committed)
+│   └── clean/          # transform output (not committed)
+└── docs/               # data_flow.png, field_sources.md, missing_data.md, model_report.md, dashboard_notes.md, figures/
+```
+
+## How to Run
+Run every command from the repository's top folder (`bmkt670-final-project`). The scripts use paths relative to that folder. Commands are shown for macOS; where Windows differs, the Windows version follows.
+
+1. Install Python 3.11, then create and activate a virtual environment:
+   - macOS: `python3.11 -m venv .venv`, then `source .venv/bin/activate`
+   - Windows: `py -3.11 -m venv .venv`, then `.venv\Scripts\activate`
 2. Install packages: `pip install -r requirements.txt`
-3. Create a `.env` file with `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `CENSUS_API_KEY` (free at https://api.census.gov/data/key_signup.html) and `ANTHROPIC_API_KEY` (from https://platform.claude.com; the AI summary step fails without it). `PGPASSWORD` is blank on the development machine because local PostgreSQL (Homebrew, macOS) uses trust authentication; set it if your PostgreSQL requires a password. Never commit `.env`.
-4. Make sure PostgreSQL is running, then create the database once: `createdb cra_lending`
-5. Download the FFIEC files by hand into `data/manual/ffiec/` (see Manual downloads). The CDFI list is already committed in `data/manual/cdfi/`.
+3. Copy `.env.example` to `.env` (macOS: `cp .env.example .env`; Windows: `copy .env.example .env`) and fill in the values. Never commit `.env`.
+
+   | Variable | Value |
+   |---|---|
+   | `PGHOST` | `localhost` |
+   | `PGPORT` | `5432` |
+   | `PGDATABASE` | `cra_lending` |
+   | `PGUSER` | Your PostgreSQL user: `postgres` on a default Windows install; your Mac login name on a Homebrew install |
+   | `PGPASSWORD` | That user's password; blank under Homebrew's default trust authentication |
+   | `CENSUS_API_KEY` | Free at https://api.census.gov/data/key_signup.html |
+   | `ANTHROPIC_API_KEY` | From https://platform.claude.com; the AI summary step fails without it |
+
+4. Make sure PostgreSQL is running (macOS with Homebrew: for example `brew services start postgresql@18`; on Windows the PostgreSQL service normally starts with the computer), then create the database once:
+   - macOS: `createdb cra_lending`
+   - Windows: `psql -U postgres -c "CREATE DATABASE cra_lending;"`
+5. No downloads are needed. The FFIEC files and the CDFI list are committed in `data/manual/`; Manual downloads above explains how they were obtained.
 6. Rebuild the whole database, model and AI summaries with one command:
 
    `python run_pipeline.py`
 
    This runs, in order: the FFIEC file check, three extract scripts (FDIC institutions and financials, Summary of Deposits, Census ACS and ZCTA file), the CDFI list check, `etl/transform.py` (writes clean CSVs to `data/clean/`), `etl/load.py` (drops and recreates every table from `sql/schema.sql`, then loads the CSVs), `etl/quality_checks.py` (prints PASS or FAIL with a number for each check), `model/train_model.py` (saves the exploration charts to `docs/figures/`, prints the baseline and model comparison, scores the chosen model on the test rows, saves the model file, and writes the `predictions` table), and `ai/generate_summaries.py` (writes the AI call notes to `ai_summaries`). It stops if any script fails. `data/clean/` and the model file are rebuilt on every run and are not committed.
+
+   The extract scripts call the FDIC and Census APIs on every run. If an FDIC extract fails with HTTP 429 (too many requests), wait a few minutes before running the pipeline again.
 7. **Run the Dashboard:** `streamlit run dashboard/app.py`. It opens in the browser at http://localhost:8501. Run the pipeline first so the tables and the model file exist, and keep PostgreSQL running while the dashboard is open. Press Control+C in the terminal to stop it.
 8. Optional: `python db_check.py` lists the tables in `cra_lending`.
 
@@ -81,3 +121,5 @@ Run every command from the repository's top folder (`bmkt670-final-project`). Th
 Claude (Anthropic), in a claude.ai project chat, provided step-by-step setup guidance (repository, virtual environment, Git), first drafts of the extract and check scripts, `db_check.py`, `sql/schema.sql`, `etl/transform.py`, `etl/load.py`, `etl/quality_checks.py`, `run_pipeline.py` and `model/train_model.py`, drafts of this README, `docs/field_sources.md`, `docs/missing_data.md` and `docs/model_report.md`, and drew `docs/data_flow.png`. Claude tested the Week 8-9 scripts against copies of my raw files before I ran them, and I then reviewed each script with Claude line by line and replaced code that did not match patterns from class with simpler forms, confirming the output did not change. I ran every script on my machine and compared row counts against the sources. Checking the FFIEC files against their specification caught two problems before any data was loaded: a field width the published specification lists incorrectly, and income codes that differ by county size. All code was checked with Ruff and Semgrep before committing. The business question, target variable, table design, reporting years and time split, choice of revised FFIEC files, ACS release, CDFI county-assignment rule and CDFI flags, the decision to use only prior-year bank financials as features, the four derived features, the dollar floor, and the rows dropped are my decisions. For the model, I chose the features to chart (including the county poverty and branch-presence comparison), gradient boosting as a model to compare with a larger variant, dropping `charter_sm` because it duplicates `regulator_fed`, random forest as the final model by its validate score, and the top features reported.
 
 For the dashboard milestone, Claude explained how Streamlit runs and drafted `dashboard/app.py`, `ai/generate_summaries.py`, the `ai_summaries` table, the model-saving lines in `model/train_model.py`, and updates to `run_pipeline.py`, `etl/extract_cdfi_list.py`, `etl/transform.py`, this README, `docs/field_sources.md` and `docs/dashboard_notes.md`. I ran each piece and checked it against the database before committing. My decisions: the dashboard's user and decision; rebuilding Page 1 around the state's top LMI lenders and the state against the nation after a first draft gave the user nothing to act on; separating small-business lending (the CRA lending test) from community development lending in every label; flagging counties with no LMI lending instead of treating their zeros as underperformance; Montana as the coalition footprint and the AI summary state, recorded in `analysis_parameters`; the ally, prospect and low-priority rule at one test MAE; rewriting the AI prompt into a call note with dollar figures and, after reading the first run against the data, giving it the predicted dollars and tightening it; the 2025 planner's inputs; choosing several counties at once for CDFIs that lend across county lines; and committing the CDFI list snapshot when its download link stopped working.
+
+For the final milestone, Claude reviewed this README against the assignment's checklist, drafted the Windows setup steps, the `.env` table, the repository layout and `.env.example`, and walked me through testing the project from a fresh clone.
