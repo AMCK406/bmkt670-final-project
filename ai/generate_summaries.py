@@ -28,7 +28,7 @@ DB_CONFIG = {
 
 MODEL = "claude-haiku-5-5"
 
-PROMPT = """You are writing a call note for a business-development officer at a coalition of community development financial institutions (CDFIs) who is deciding which banks to approach in a county and what to offer them. Write under 50 words. Start with the bank name and the recommendation, then give the dollar figure that supports it. Then state the county poverty rate and this bank's branch count in the county as context, not as causes. For a low-priority row, one sentence is enough. Use only the facts below, copy numbers exactly, and do no math. Do not add information, praise, or the words significant, notably, potentially, or only.
+PROMPT = """You are writing a call note for a business-development officer at a coalition of community development financial institutions (CDFIs) who is deciding which banks to approach in a county and what to offer them. Write under 50 words. Start with the bank name, then copy the recommendation's label exactly as written (the words before the first period). Then give the dollar figure that supports it, comparing dollars with dollars and shares with shares. Then state the county poverty rate and this bank's branch count in the county as context, not as causes. For a low-priority row, one sentence is enough. Use only the facts below, copy numbers exactly, and do no math. Do not add information, praise, or the words significant, notably, potentially, or only.
 
 Bank: {bank}, {tier} exam tier. County: {county}. Year: 2024. This bank's small-business lending in this county: {sb_amt} total, {lmi_amt} in low- and moderate-income (LMI) census tracts, an LMI share of {actual}. Predicted LMI share for a bank like this in a county like this: {predicted}, which is {predicted_amt} of LMI lending. Gap: {gap_dollars} {above_or_below} the prediction, {times} times the model's typical miss. County poverty rate: {poverty}. This bank's branches in the county: {branches}. Recommendation: {call}."""
 
@@ -36,6 +36,8 @@ Bank: {bank}, {tier} exam tier. County: {county}. Year: 2024. This bank's small-
 def dollars(thousands):
     if thousands >= 1000:
         return f"${thousands / 1000:.1f} million"
+    if thousands < 0.5:
+        return "$0"
     return f"${thousands:,.0f} thousand"
 
 
@@ -76,11 +78,11 @@ input_tokens = 0
 output_tokens = 0
 for _, row in rows.iterrows():
     if row["error"] > test_mae:
-        call = "Ally: approach to co-invest; the bank already lends more in LMI tracts than predicted"
+        call = "Already lending more: co-invest. The bank already puts more of its small-business lending into lower-income neighborhoods than predicted; approach it as a partner to put money alongside the coalition"
     elif row["error"] < -test_mae:
-        call = "Prospect: approach to pitch buying or participating in CDFI-originated LMI small-business loans; the bank lends less in LMI tracts than predicted"
+        call = "Lending less: offer loans to buy. The bank lends less in lower-income neighborhoods than predicted; offer it seasoned loans the coalition has already made, or a share of new ones"
     else:
-        call = "Low priority: the gap is within the model's typical miss, so it is not evidence either way"
+        call = "In line with its market: the gap is within the model's typical miss, so give it the standard pitch, not a tailored one"
     prompt = PROMPT.format(
         bank=row["bank_name"],
         tier=row["tier_label"],
