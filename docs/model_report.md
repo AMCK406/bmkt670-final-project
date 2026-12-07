@@ -28,8 +28,8 @@ All models learned from 2022, the first year on 2020 census tracts, using 26 fea
 | Baseline: the 2022 average share (0.227) for every row | 0.160 | — |
 | Linear regression | 0.153 | Yes |
 | Random forest | **0.106** | Yes |
-| Gradient boosting (default: 100 trees, depth 3) | 0.134 | Yes |
-| Gradient boosting (300 trees, depth 5) | 0.116 | Yes |
+| Gradient boosting (default: 100 trees, depth 3) | 0.133 | Yes |
+| Gradient boosting (300 trees, depth 5) | 0.115 | Yes |
 
 ## 4. Chosen model: random forest
 
@@ -45,8 +45,8 @@ The same forest, trained once on 2022, scored **0.106** on 2023 (validate) and *
 |---|---|---|
 | 1 | County poverty rate | 0.199 |
 | 2 | County median household income | 0.129 |
-| 3 | County housing units | 0.104 |
-| 4 | County population | 0.099 |
+| 3 | County housing units | 0.105 |
+| 4 | County population | 0.098 |
 | 5 | The bank's deposits held at its branches in the county | 0.062 |
 
 The four county traits total 0.53 of importance; no bank-wide financial trait (size, capital, profitability, lending appetite) reaches 0.05. A bank's LMI share mostly reflects where it lends, so actual minus predicted, a county-adjusted peer comparison like the one CRA examiners make, is a better starting point for ranking banks than raw share. Deposits in the county could reflect local roots, deposit pricing or fintech sponsorship. Importance shows reliance; the charts show direction, and neither shows cause.

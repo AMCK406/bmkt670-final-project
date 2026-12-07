@@ -217,7 +217,7 @@ elif page == "2. How good are the predictions":
     show["error"] = show["error"] * 100
     show.columns = ["Bank", "County", "Year", "Actual share (%)", "Expected share (%)", "Actual minus expected (points)"]
     st.table(show.set_index("Bank").style.format(precision=1))
-    st.caption("Why the model misses: it sees only county-wide traits such as poverty and income, so it can't see whether a bank's branches and borrowers sit in or away from a county's LMI tracts.")
+    st.caption("Why the model misses: it sees county-wide traits such as poverty and income, plus each bank's finances and its branches and deposits in the county. It can't see whether those branches and the bank's borrowers sit in or away from the county's LMI tracts.")
     all_scored = preds_all[preds_all["split"] != "train"].copy()
     all_scored["abs_error"] = all_scored["error"].abs()
     worst = all_scored.sort_values("abs_error", ascending=False).iloc[0]
